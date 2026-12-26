@@ -5,14 +5,35 @@ const today=new Date().toLocaleDateString('en-CA');
 const supabaseClient=window.supabase?.createClient('https://aqywkjkvlkzyzjwllqax.supabase.co','sb_publishable_acD3H0EPTk9Dnit2QpW9zQ_jVhjc_Sd')||null;
 let S={students:[{id:'a',nom:'Ahmed (exemple)',fil:'PC',tel:''},{id:'b',nom:'Salma (exemple)',fil:'SM',tel:''},{id:'c',nom:'Yassine (exemple)',fil:'SVT',mode:'En ligne',tel:''}],ex:[],copies:[],abs:{}};
 let vue='home',role='p',page='Accueil',me='a',db,canSave=true,armed='';
+let profAuthenticated=false,syncTail=Promise.resolve(),remoteStudent=null,remotePresence=[];
 
 function idb(){return new Promise((ok,no)=>{const r=indexedDB.open('rekoua',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>ok(r.result);r.onerror=no})}
-async function load(){try{db=await idb();const d=await new Promise((ok,no)=>{const r=db.transaction('s').objectStore('s').get('d');r.onsuccess=()=>ok(r.result);r.onerror=no});if(d)S=d;const c=S.students.find(s=>s.id==='c');if(c&&!c.mode)c.mode='En ligne'}catch(e){canSave=false;say('Enregistrement indisponible : les données seront perdues à la fermeture.')}render()}
-function save(){if(!db||!canSave)return;try{const t=db.transaction('s','readwrite');t.objectStore('s').put(S,'d');t.onabort=()=>say('Enregistrement impossible (espace insuffisant ?).')}catch(e){say('Enregistrement impossible.')}}
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const isExample=s=>/\(exemple\)/i.test(s.nom||'');
+function migrateLocalIds(){
+ let changed=false;
+ const studentIds=new Map(),seanceIds=new Map();
+ (S.students||[]).forEach(s=>{if(!UUID.test(s.id)){const old=s.id;s.id=crypto.randomUUID();studentIds.set(old,s.id);changed=true}});
+ (S.seances||[]).forEach(s=>{if(!UUID.test(s.id)){const old=s.id;s.id=crypto.randomUUID();seanceIds.set(old,s.id);changed=true}});
+ const remapStudent=id=>studentIds.get(id)||id;
+ (S.seances||[]).forEach(s=>{const p={};Object.entries(s.p||{}).forEach(([id,status])=>p[remapStudent(id)]=status);if(JSON.stringify(p)!==JSON.stringify(s.p||{})){s.p=p;changed=true}});
+ Object.values(S.abs||{}).forEach(day=>{Object.entries(day||{}).forEach(([id,status])=>{if(studentIds.has(id)){day[remapStudent(id)]=status;delete day[id];changed=true}})});
+ for(const list of [S.copies,S.res,S.rep,S.msg]) (list||[]).forEach(x=>{if(studentIds.has(x.el)){x.el=remapStudent(x.el);changed=true}});
+ if(studentIds.has(me)){me=remapStudent(me);changed=true}
+ if(S.sync){
+  (S.sync.students||[]).forEach(s=>{if(studentIds.has(s.id)){s.id=remapStudent(s.id);changed=true}});
+  (S.sync.seances||[]).forEach(s=>{if(seanceIds.has(s.id)){s.id=seanceIds.get(s.id);changed=true}});
+  (S.sync.attendance||[]).forEach(a=>{if(studentIds.has(a.student_id)){a.student_id=remapStudent(a.student_id);changed=true}if(seanceIds.has(a.seance_id)){a.seance_id=seanceIds.get(a.seance_id);changed=true}});
+ }
+ return changed;
+}
+function persistLocal(){if(!db||!canSave)return;try{const t=db.transaction('s','readwrite');t.objectStore('s').put(S,'d');t.onabort=()=>say('Enregistrement impossible (espace insuffisant ?).')}catch(e){say('Enregistrement impossible.')}}
+async function load(){try{db=await idb();const d=await new Promise((ok,no)=>{const r=db.transaction('s').objectStore('s').get('d');r.onsuccess=()=>ok(r.result);r.onerror=no});if(d)S=d;const c=S.students.find(s=>s.id==='c');if(c&&!c.mode)c.mode='En ligne';if(migrateLocalIds())persistLocal()}catch(e){canSave=false;say('Enregistrement indisponible : les données seront perdues à la fermeture.')}render()}
+function save(){persistLocal();if(profAuthenticated)queueSync()}
 function say(t){$('msg').textContent=t}
 function pdf(id){const f=$(id).files[0];if(!f)return null;if(!/\.pdf$/i.test(f.name)||f.size>10e6){say('Choisissez un fichier PDF de moins de 10 Mo.');return null}return f}
 
-const st=i=>S.students.find(s=>s.id===i)||{nom:'?'};
+const st=i=>S.students.find(s=>s.id===i)||(remoteStudent?.id===i?remoteStudent:{nom:'?'});
 const avg=i=>{const n=S.copies.filter(c=>c.el===i&&c.note!=='').map(c=>+c.note);return n.length?(n.reduce((a,b)=>a+b)/n.length).toFixed(1)+'/20':'pas encore de note'};
 const see=(k,i,f,txt)=>`<button class="g" data-a="see" data-k="${k}" data-i="${i}" data-f="${f}">${txt}</button>`;
 const del=(a,i)=>`<button class="g" data-a="${a}" data-i="${i}">${armed===a+i?'Confirmer ?':'Supprimer'}</button>`;
@@ -46,15 +67,15 @@ const lg=s=>s.nom.replace('(exemple)','').trim().normalize('NFD').replace(/[\u03
 function login(){if(!who)return `<h2>Choisissez<b>votre espace</b></h2>${spaces()}`;
 const t=SP.find(x=>x[0]===who)[1];
 return `<div class="lg"><h2>Connexion<b>${t}</b></h2><div class="card form"><label>${who==='M'?'Identifiant de votre enfant':'Identifiant'}<input id="ident" autocapitalize="none" autocomplete="off"></label><label>Mot de passe<input type="password" id="mdp" autocomplete="off"></label><button data-a="in" data-i="${who}">Se connecter</button><button class="g" data-a="who" data-i="">Changer d’espace</button></div></div>`}
-function render(){if(!S.students.some(s=>s.id===me)){me=S.students[0]?.id;if(role!=='p'&&vue==='app')vue='login'}
+function render(){if(!S.students.some(s=>s.id===me)&&remoteStudent?.id!==me){me=S.students[0]?.id;if(role!=='p'&&vue==='app')vue='login'}
 $('nav').innerHTML=vue==='app'&&role==='p'?Object.keys(P).map(k=>`<button class="${k===page?'on':'g'}" data-a="go" data-i="${k}">${k}</button>`).join(''):'';
 $('cx').textContent=vue==='app'?'Se déconnecter':'Se connecter';
 $('app').innerHTML=vue==='home'?home():vue==='login'?login():role==='p'?P[page]():role==='m'?parent():eleve()}
 
-async function show(file){const box=$('view');box.style.display='block';box.innerHTML='<button class="o" data-a="close">Fermer</button>';
+async function show(file){pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';const box=$('view');box.style.display='block';box.innerHTML='<button class="o" data-a="close">Fermer</button>';
 for(const f of [].concat(file)){try{if(f.type&&f.type.startsWith('image/')){const im=new Image();im.src=URL.createObjectURL(f);im.style.cssText='max-width:100%;display:block;margin:12px auto;background:#fff';box.append(im)}else{const doc=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;for(let i=1;i<=doc.numPages;i++){const p=await doc.getPage(i),vp=p.getViewport({scale:1.5}),c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;box.append(c);await p.render({canvasContext:c.getContext('2d'),viewport:vp}).promise}}}catch(e){box.insertAdjacentHTML('beforeend','<p style="color:#fff">Fichier illisible.</p>')}}}
 document.addEventListener('click',async ev=>{const b=ev.target.closest('button');if(!b)return;say('');
-if(b.id==='cx'){if(vue==='app'&&role==='p'&&supabaseClient){try{const {error}=await supabaseClient.auth.signOut();if(error){say('Déconnexion impossible : '+error.message);return}}catch(e){say('Déconnexion impossible : '+(e instanceof Error?e.message:'erreur réseau.'));return}}vue=vue==='app'?'home':'login';who='';return render()}
+if(b.id==='cx'){if(vue==='app'&&supabaseClient){try{const {error}=await supabaseClient.auth.signOut();if(error){say('Déconnexion impossible : '+error.message);return}}catch(e){say('Déconnexion impossible : '+(e instanceof Error?e.message:'erreur réseau.'));return}}profAuthenticated=false;remoteStudent=null;remotePresence=[];vue=vue==='app'?'home':'login';who='';return render()}
 const {a,i,f,k}=b.dataset;
 if(a==='close'){$('view').style.display='none';return}
 if(a==='see'){const x=S[k].find(x=>x.id===i);return show(x[f])}
@@ -75,7 +96,89 @@ if(a==='fix'){const c=S.copies.find(c=>c.id===i),n=v('n'+i);if(n!==''&&(n<0||n>2
 save();render();if(ok)say(ok)});
 /* extensions */
 let tab='',pm='Présentiel',opened='';
-const ACT={},mode=s=>s.mode||'Groupe 1',idf=s=>s.login||lg(s),mine=(l,s)=>l.filter(x=>x.fil==='Toutes'||x.fil===s.fil);
+const ACT={},mode=s=>s.mode||s.groupe||'Groupe 1',idf=s=>s.login||lg(s),mine=(l,s)=>l.filter(x=>x.fil==='Toutes'||x.fil===s.fil);
+const emptySync=()=>({students:[],seances:[],attendance:[]});
+const rowSort=(a,b)=>String(a.id||a.seance_id).localeCompare(String(b.id||b.seance_id));
+function localSyncSnapshot(){
+ const students=(S.students||[]).filter(s=>!isExample(s)).map(s=>({id:s.id,nom:s.nom,fil:s.fil||'',groupe:s.groupe||mode(s),tel:s.tel||'',tel2:s.tel2||'',login:idf(s)})).sort(rowSort);
+ const studentIds=new Set(students.map(s=>s.id));
+ const seances=(S.seances||[]).map(s=>({id:s.id,titre:s.titre,date:s.date,groupe:s.groupe||s.mode||'Groupe 1',validated:!!(s.validated??s.ok)})).sort(rowSort);
+ const seanceIds=new Set(seances.map(s=>s.id));
+ const attendance=[];
+ (S.seances||[]).forEach(s=>Object.entries(s.p||{}).forEach(([student_id,status])=>{
+  if(studentIds.has(student_id)&&seanceIds.has(s.id)&&status)attendance.push({seance_id:s.id,student_id,status});
+ }));
+ attendance.sort((a,b)=>(a.seance_id+a.student_id).localeCompare(b.seance_id+b.student_id));
+ return {students,seances,attendance};
+}
+const jsonEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function syncDiff(current,previous,key){
+ const old=new Map((previous||[]).map(x=>[key(x),x])),now=new Map(current.map(x=>[key(x),x]));
+ return {upsert:current.filter(x=>!old.has(key(x))||!jsonEqual(old.get(key(x)),x)),remove:(previous||[]).filter(x=>!now.has(key(x)))};
+}
+async function syncDelete(table,column,values){
+ if(!values.length)return;
+ const {error}=await supabaseClient.from(table).delete().in(column,values);
+ if(error)throw new Error(`${table}: ${error.message}`);
+}
+async function syncPush(){
+ if(!supabaseClient)throw new Error('Supabase ne peut pas être chargé.');
+ const current=localSyncSnapshot(),previous=S.sync||emptySync();
+ const sd=syncDiff(current.students,previous.students,x=>x.id);
+ const cd=syncDiff(current.seances,previous.seances,x=>x.id);
+ const ad=syncDiff(current.attendance,previous.attendance,x=>x.seance_id+'|'+x.student_id);
+ for(const a of ad.remove){
+  const {error}=await supabaseClient.from('attendance').delete().eq('seance_id',a.seance_id).eq('student_id',a.student_id);
+  if(error)throw new Error(`attendance: ${error.message}`);
+ }
+ for(const id of cd.remove.map(x=>x.id)){
+  const {error}=await supabaseClient.from('attendance').delete().eq('seance_id',id);
+  if(error)throw new Error(`attendance: ${error.message}`);
+ }
+ for(const id of sd.remove.map(x=>x.id)){
+  const {error}=await supabaseClient.from('attendance').delete().eq('student_id',id);
+  if(error)throw new Error(`attendance: ${error.message}`);
+ }
+ await syncDelete('seances','id',cd.remove.map(x=>x.id));
+ await syncDelete('students','id',sd.remove.map(x=>x.id));
+ if(sd.upsert.length){const {error}=await supabaseClient.from('students').upsert(sd.upsert,{onConflict:'id'});if(error)throw new Error(`students: ${error.message}`)}
+ if(cd.upsert.length){const {error}=await supabaseClient.from('seances').upsert(cd.upsert,{onConflict:'id'});if(error)throw new Error(`seances: ${error.message}`)}
+ if(ad.upsert.length){const {error}=await supabaseClient.from('attendance').upsert(ad.upsert,{onConflict:'seance_id,student_id'});if(error)throw new Error(`attendance: ${error.message}`)}
+ S.sync=current;persistLocal();
+}
+function queueSync(){
+ syncTail=syncTail.then(()=>syncPush()).catch(e=>say('Synchronisation Supabase impossible : '+(e instanceof Error?e.message:'erreur inconnue. Les données restent enregistrées localement.')));
+}
+async function syncProfessor(){
+ await syncPush();
+ const queries=[
+  supabaseClient.from('students').select('id,nom,fil,groupe,tel,tel2,login'),
+  supabaseClient.from('seances').select('id,titre,date,groupe,validated'),
+  supabaseClient.from('attendance').select('seance_id,student_id,status')
+ ];
+ const [studentsResult,seancesResult,attendanceResult]=await Promise.all(queries);
+ for(const [table,result] of [['students',studentsResult],['seances',seancesResult],['attendance',attendanceResult]])if(result.error)throw new Error(`${table}: ${result.error.message}`);
+ const studentById=new Map((S.students||[]).map(s=>[s.id,s])),seanceById=new Map((S.seances||[]).map(s=>[s.id,s]));
+ for(const row of studentsResult.data||[]){
+  const old=studentById.get(row.id)||{};
+  Object.assign(old,{id:row.id,nom:row.nom,fil:row.fil,groupe:row.groupe,mode:row.groupe,tel:row.tel||'',tel2:row.tel2||'',login:row.login});
+  studentById.set(row.id,old);
+ }
+ const remoteP={};
+ (attendanceResult.data||[]).forEach(a=>{(remoteP[a.seance_id]??={})[a.student_id]=a.status});
+ for(const row of seancesResult.data||[]){
+  const old=seanceById.get(row.id)||{};
+  Object.assign(old,{id:row.id,titre:row.titre,date:row.date,groupe:row.groupe,mode:row.groupe,validated:row.validated,ok:row.validated,p:{...(old.p||{}),...(remoteP[row.id]||{})}});
+  seanceById.set(row.id,old);
+ }
+ S.students=[...studentById.values()];S.seances=[...seanceById.values()];
+ S.sync={
+  students:(studentsResult.data||[]).map(s=>({id:s.id,nom:s.nom,fil:s.fil||'',groupe:s.groupe||'',tel:s.tel||'',tel2:s.tel2||'',login:s.login||''})).sort(rowSort),
+  seances:(seancesResult.data||[]).map(s=>({id:s.id,titre:s.titre,date:s.date,groupe:s.groupe||'',validated:!!s.validated})).sort(rowSort),
+  attendance:(attendanceResult.data||[]).map(a=>({seance_id:a.seance_id,student_id:a.student_id,status:a.status})).sort((a,b)=>(a.seance_id+a.student_id).localeCompare(b.seance_id+b.student_id))
+ };
+ persistLocal();
+}
 const CH=['Ondes mécaniques','Ondes lumineuses','Nucléaire','Électricité (RC, RL, RLC)','Mécanique','Acido-basique','Cinétique chimique'];
 const EX=['S1 contrôle 1','S1 contrôle 2','S1 contrôle 3','S2 contrôle 1','S2 contrôle 2','S2 contrôle 3'];
 const chSel=`<label>Chapitre<select id="chap">${CH.map(c=>`<option>${c}</option>`).join('')}</select></label>`;
@@ -84,7 +187,7 @@ const bar=(t,n)=>`<div class="card">${esc(t)} : <b>${n}/20</b><div style="height
 const scores=i=>[...S.copies.filter(c=>c.el===i&&c.note!=='').map(c=>({t:(S.ex.find(e=>e.id===c.ex)||{}).titre,n:+c.note,d:c.date})),...S.res.filter(r=>r.el===i).map(r=>({t:r.titre,n:r.note,d:r.date}))].sort((a,b)=>a.d.localeCompare(b.d));
 const moy=l=>l.length?(l.reduce((a,x)=>a+x.n,0)/l.length).toFixed(1):'';
 const exams=s=>EX.filter(k=>s.n?.[k]).map(k=>bar(k,s.n[k])).join('')||none('Pas encore de notes d’examen.');
-const pres=i=>att(i).map(x=>`<div class="card">${x.date}, ${esc(x.titre)} : ${x.p[i]}</div>`).join('')||none('Aucune présence validée.');
+const pres=i=>[...(remoteStudent?.id===i?remotePresence.map(x=>`<div class="card">${x.date}, ${esc(x.titre)} : ${esc(x.status)}</div>`):[]),...att(i).map(x=>`<div class="card">${x.date}, ${esc(x.titre)} : ${x.p[i]}</div>`)].join('')||none('Aucune présence validée.');
 const reports=i=>S.rep.filter(r=>r.el===i).map(r=>`<div class="card row"><span>Rapport ${r.mois}</span>${see('rep',r.id,'file','Ouvrir le PDF')}</div>`).join('')||none('Aucun rapport envoyé.');
 const thread=(i,from)=>S.msg.filter(m=>m.el===i).map(m=>`<div class="card"><b>${m.from==='prof'?'Professeur':'Parent'}</b> <span class="muted">${m.date}</span><p>${esc(m.txt)}</p>${m.file?see('msg',m.id,'file','PDF joint'):''}</div>`).join('')+`<textarea id="m${i}" rows="2" placeholder="Votre message" aria-label="Message"></textarea><div class="row"><input type="file" id="p${i}" accept="application/pdf" aria-label="PDF joint"><button class="o" data-a="msg" data-i="${i}" data-f="${from}">Envoyer</button></div>`;
 const cours=s=>CH.map(c=>{const l=mine(S.cours,s).filter(x=>x.chap===c);return `<details class="card"><summary>${c} (${l.length})</summary>${l.map(x=>`<p class="row">${esc(x.titre)} ${see('cours',x.id,'file','Cours PDF')}</p>`).join('')||none('Pas encore de cours.')}</details>`}).join('');
@@ -93,7 +196,7 @@ P['Présence']=()=>{const d=S.abs[today]||{};return `<h2>Présence du<b>${today}
 P.Cours=()=>`<h2>Ajouter un<b>cours</b></h2><div class="card row">${chSel}<label>Titre du cours<input id="titre"></label><label>Filière<select id="fil">${filOpt(1)}</select></label><input type="file" id="f" accept="application/pdf" aria-label="PDF du cours"><button class="o" data-a="addC">Publier</button></div>`+S.cours.map(c=>`<div class="card row"><span><b>${esc(c.titre)}</b> ${c.chap}</span><span class="row">${see('cours',c.id,'file','Voir')}${del('delC',c.id)}</span></div>`).join('');
 P.Tests=()=>`<h2>Créer un<b>test</b></h2><div class="card">${chSel}<label>Titre<input id="titre"></label><label>Une question par ligne : question | bonne réponse | fausse | fausse<textarea id="qs" rows="4"></textarea></label><button class="o" data-a="addT">Publier le test</button></div>`+S.tests.map(t=>`<div class="card"><b>${esc(t.titre)}</b> ${t.chap}, ${t.q.length} question(s), ${S.res.filter(r=>r.t===t.id).length} passage(s)</div>`).join('');
 P.Notes=()=>`<h2>Notes des<b>examens</b></h2>`+S.students.map(s=>`<div class="card"><b>${esc(s.nom)}</b><div class="row">${EX.map((k,j)=>`<label>${k}<input type="number" min="0" max="20" step="0.25" id="x${j}_${s.id}" value="${s.n?.[k]??''}" style="width:110px"></label>`).join('')}<button data-a="notes" data-i="${s.id}">Enregistrer</button></div></div>`).join('');
-P.Comptes=()=>`<h2>Comptes élèves<b>et parents</b></h2>`+S.students.map(s=>`<div class="card"><b>${esc(s.nom)}</b><div class="row">${[['l','Identifiant',idf(s)],['e','Mot de passe élève',s.pw],['r','Mot de passe parent',s.ppw],['u','Téléphone élève',s.tel2||''],['t','Téléphone parent',s.tel]].map(([k,t,val])=>`<label>${t}<input id="${k}_${s.id}" type="${k==='e'||k==='r'?'password':'text'}" value="${esc(val)}"></label>`).join('')}<button data-a="acc" data-i="${s.id}">Enregistrer</button><button class="g" data-a="regen" data-i="${s.id}">Nouveaux mots de passe</button>${s.tel?`<a class="bt" target="_blank" rel="noopener" href="${wa(s.tel,`Bonjour, accès à la plateforme du Prof Abdellah Rekoua pour ${s.nom}. Identifiant de l’enfant : ${idf(s)}. Mot de passe parent : ${s.ppw}`)}">Envoyer l’accès au parent</a>`:''}</div></div>`).join('');
+P.Comptes=()=>`<h2>Comptes élèves<b>et parents</b></h2><button class="o" data-a="syncAccounts">Créer les comptes Supabase</button>`+S.students.map(s=>`<div class="card"><b>${esc(s.nom)}</b><div class="row">${[['l','Identifiant',idf(s)],['e','Mot de passe élève',s.pw],['r','Mot de passe parent',s.ppw],['u','Téléphone élève',s.tel2||''],['t','Téléphone parent',s.tel]].map(([k,t,val])=>`<label>${t}<input id="${k}_${s.id}" type="${k==='e'||k==='r'?'password':'text'}" value="${esc(val)}"></label>`).join('')}<button data-a="acc" data-i="${s.id}">Enregistrer</button><button class="g" data-a="regen" data-i="${s.id}">Nouveaux mots de passe</button>${s.tel?`<a class="bt" target="_blank" rel="noopener" href="${wa(s.tel,`Bonjour, accès à la plateforme du Prof Abdellah Rekoua pour ${s.nom}. Identifiant de l’enfant : ${idf(s)}. Mot de passe parent : ${s.ppw}`)}">Envoyer l’accès au parent</a>`:''}</div></div>`).join('');
 P.Rapports=()=>`<h2>Rapports du<b>mois</b></h2><button class="o" data-a="allR">Créer et envoyer tous les rapports</button>`+S.students.map(s=>{const r=S.rep.find(r=>r.el===s.id&&r.mois===today.slice(0,7));let t=(s.tel||'').replace(/\D/g,'');if(t[0]==='0')t='212'+t.slice(1);
 return `<div class="card row"><b>${esc(s.nom)}</b><span class="row"><button data-a="rep" data-i="${s.id}">${r?'Actualiser':'Envoyer au parent'}</button>${r?see('rep',r.id,'file','Voir le PDF')+(t?`<a href="https://wa.me/${t}?text=${encodeURIComponent(r.txt)}" target="_blank" rel="noopener">Envoyer par WhatsApp</a>`:'<span class="muted">Ajoutez son téléphone dans Comptes</span>'):''}</span></div>`}).join('');
 P.Messages=()=>`<h2>Messages aux<b>parents</b></h2>`+S.students.map(s=>`<details class="card" ${opened===s.id?'open':''}><summary>Parent de ${esc(s.nom)}</summary>${thread(s.id,'prof')}</details>`).join('');
@@ -115,23 +218,47 @@ const lines=["Prof Abdellah Rekoua, Physique-Chimie","Rapport "+m+" : "+s.nom,"A
 const doc=new jspdf.jsPDF();lines.forEach((l,j)=>doc.text(l,20,25+j*11));
 S.rep=S.rep.filter(r=>!(r.el===i&&r.mois===m));S.rep.push({id:uid(),el:i,mois:m,file:doc.output('blob'),txt:lines.join('\n')})}
 
-ACT.in=async i=>{const n=$('ident').value.trim().toLowerCase(),p=$('mdp').value;
-if(i==='prof'){
-if(!n||!p){say('Saisissez votre identifiant et votre mot de passe.');return false}
-if(!supabaseClient){say('Connexion impossible : le service d’authentification n’a pas pu être chargé. Rechargez la page.');return false}
-try{
-const {data,error}=await supabaseClient.auth.signInWithPassword({email:n+'@rekoua.app',password:p});
-if(error){say(error.code==='invalid_credentials'?'Identifiant ou mot de passe incorrect.':'Connexion impossible : '+error.message);return false}
-if(!data.user){say('Connexion impossible : utilisateur authentifié introuvable.');return false}
-const {data:profile,error:profileError}=await supabaseClient.from('profiles').select('role').eq('id',data.user.id).maybeSingle();
-if(profileError){const {error:signOutError}=await supabaseClient.auth.signOut();say('Impossible de vérifier le rôle du compte : '+profileError.message+(signOutError?' (déconnexion impossible : '+signOutError.message+')':''));return false}
-if(profile?.role!=='prof'){const {error:signOutError}=await supabaseClient.auth.signOut();say('Accès refusé : ce compte n’est pas autorisé dans l’espace professeur.'+(signOutError?' Déconnexion impossible : '+signOutError.message:''));return false}
-role='p';page='Accueil';
-}catch(e){say('Connexion impossible : '+(e instanceof Error?e.message:'erreur réseau.'));return false}
-}else{const u=S.students.find(s=>idf(s).toLowerCase()===n&&(i==='M'?p===s.ppw:p===s.pw));
-if(!u){say('Identifiant ou mot de passe incorrect.');return false}
-role=i==='M'?'m':'e';me=u.id}
-vue='app';tab=''};
+async function rejectSupabaseLogin(message){
+ try{const {error}=await supabaseClient.auth.signOut();if(error)message+=' Déconnexion impossible : '+error.message}
+ catch(e){message+=' Déconnexion impossible : '+(e instanceof Error?e.message:'erreur réseau.')}
+ say(message);return false;
+}
+ACT.in=async i=>{
+ const n=$('ident').value.trim().toLowerCase(),p=$('mdp').value;
+ if(!n||!p){say('Saisissez votre identifiant et votre mot de passe.');return false}
+ if(!supabaseClient){say('Connexion impossible : le service d’authentification n’a pas pu être chargé. Rechargez la page.');return false}
+ const email=i==='M'?n+'.parent@rekoua.app':n+'@rekoua.app';
+ try{
+  const {data,error}=await supabaseClient.auth.signInWithPassword({email,password:p});
+  if(error){say(error.code==='invalid_credentials'?'Identifiant ou mot de passe incorrect.':'Connexion impossible : '+error.message);return false}
+  if(!data.user)return await rejectSupabaseLogin('Connexion impossible : utilisateur authentifié introuvable.');
+  const {data:profile,error:profileError}=await supabaseClient.from('profiles').select('role').eq('id',data.user.id).maybeSingle();
+  if(profileError)return await rejectSupabaseLogin('Impossible de vérifier le rôle du compte : '+profileError.message);
+  const expectedRole=i==='prof'?'prof':i==='M'?'parent':'eleve';
+  if(profile?.role!==expectedRole)return await rejectSupabaseLogin('Accès refusé : le rôle du compte ne correspond pas à cet espace.');
+  if(i==='prof'){
+   role='p';page='Accueil';profAuthenticated=true;
+   try{await syncProfessor()}catch(e){profAuthenticated=false;return await rejectSupabaseLogin('Connexion interrompue : synchronisation Supabase impossible. Les données restent locales. '+(e instanceof Error?e.message:''))}
+  }else{
+   const {data:student,error:studentError}=await supabaseClient.from('students').select('id,nom,fil,groupe,tel,tel2,login').eq('login',n).maybeSingle();
+   if(studentError)return await rejectSupabaseLogin('Impossible de charger le compte élève lié : '+studentError.message);
+   if(!student)return await rejectSupabaseLogin('Aucun élève correspondant à cet identifiant dans Supabase.');
+   const {data:attendance,error:attendanceError}=await supabaseClient.from('attendance').select('seance_id,student_id,status').eq('student_id',student.id);
+   if(attendanceError)return await rejectSupabaseLogin('Impossible de charger les présences : '+attendanceError.message);
+   let seances=[];
+   if(attendance?.length){
+    const {data:rows,error:seanceError}=await supabaseClient.from('seances').select('id,titre,date,groupe,validated').in('id',[...new Set(attendance.map(a=>a.seance_id))]);
+    if(seanceError)return await rejectSupabaseLogin('Impossible de charger les séances : '+seanceError.message);
+    seances=rows||[];
+   }
+   const byId=new Map(seances.map(s=>[s.id,s]));
+   remoteStudent={...student,mode:student.groupe||'Groupe 1'};
+   remotePresence=attendance.map(a=>{const s=byId.get(a.seance_id);return s?{titre:s.titre,date:s.date,status:a.status}:null}).filter(Boolean);
+   role=i==='M'?'m':'e';me=student.id;
+  }
+ }catch(e){profAuthenticated=false;return await rejectSupabaseLogin('Connexion impossible : '+(e instanceof Error?e.message:'erreur réseau.'))}
+ vue='app';tab='';
+};
 ACT.tab=i=>{tab=i};ACT.pm=i=>{pm=i};
 ACT.addC=()=>{const file=pdf('f');if(!v('titre')||!file){say('Il faut un titre et un PDF.');return false}S.cours.push({id:uid(),chap:v('chap'),titre:v('titre'),fil:v('fil'),file})};
 ACT.addT=()=>{const q=v('qs').split('\n').map(l=>l.split('|').map(x=>x.trim()).filter(Boolean)).filter(q=>q.length);if(!v('titre')||!q.length||q.some(x=>x.length<3)){say('Titre, puis au moins une question avec deux réponses.');return false}S.tests.push({id:uid(),chap:v('chap'),titre:v('titre'),q})};
@@ -139,6 +266,7 @@ ACT.pass=i=>{const t=S.tests.find(t=>t.id===i),r=t.q.map((q,j)=>({q,a:document.q
 S.res.push({t:i,titre:t.titre,el:me,date:today,note:Math.round(r.filter(x=>x.a.value===x.q[1]).length/r.length*200)/10});return 'Test enregistré.'};
 ACT.notes=i=>{const n={};for(let j=0;j<EX.length;j++){const x=v(`x${j}_${i}`);if(x!==''&&(x<0||x>20)){say('Les notes vont de 0 à 20.');return false}n[EX[j]]=x}st(i).n=n;return 'Notes enregistrées.'};
 ACT.acc=i=>{const s=st(i),l=v('l_'+i).toLowerCase();if(!l||!v('e_'+i)||!v('r_'+i)||S.students.some(x=>x!==s&&idf(x).toLowerCase()===l)){say('Champs vides ou identifiant déjà utilisé.');return false}Object.assign(s,{login:l,pw:v('e_'+i),ppw:v('r_'+i),tel:v('t_'+i),tel2:v('u_'+i)});return 'Compte enregistré.'};
+ACT.syncAccounts=async()=>{if(!supabaseClient){say('Supabase ne peut pas être chargé.');return false}try{const {data,error}=await supabaseClient.functions.invoke('comptes',{body:{comptes:S.students.filter(s=>!isExample(s)).map(s=>({id:s.id,pw:s.pw,ppw:s.ppw}))}});if(error){say('Création des comptes impossible : '+error.message);return false}if(!data||!Array.isArray(data.errors)){say('Réponse invalide de la fonction comptes.');return false}return `${data.done||0} compte(s) créé(s).${data.errors.length?' Erreurs : '+JSON.stringify(data.errors):''}`}catch(e){say('Création des comptes impossible : '+(e instanceof Error?e.message:'erreur réseau.'));return false}};
 ACT.rep=i=>{report(i);return 'Rapport envoyé dans l’espace parent.'};
 ACT.allR=()=>{S.students.forEach(s=>report(s.id));return 'Tous les rapports sont dans les espaces parents.'};
 ACT.msg=(i,from)=>{let file=null;if($('p'+i).files[0]){file=pdf('p'+i);if(!file)return false}if(!v('m'+i)&&!file){say('Écrivez un message ou joignez un PDF.');return false}opened=i;S.msg.push({id:uid(),el:i,from,txt:v('m'+i),file,date:today})};
@@ -151,7 +279,7 @@ delete P['Présence'];
 P['Séances']=()=>`<h2>Lancer une<b>séance</b></h2><div class="card row"><label>Titre de la séance<input id="titre"></label><label>Date<input type="date" id="dat" value="${today}"></label><label>Groupe<select id="grp"><option>Groupe 1</option><option>Groupe 2</option><option>Groupe 3</option><option>Groupe 4</option></select></label><button class="o" data-a="addSe">Lancer la séance</button></div>`+(S.seances.map(x=>{const l=S.students.filter(s=>mode(s)===x.mode),who=k=>l.filter(s=>x.p[s.id]===k).map(s=>esc(s.nom)).join(', ')||'personne';
 return `<details class="card" ${opened===x.id?'open':''}><summary>${esc(x.titre)}, ${x.date} (${x.mode}) ${x.ok?'✓ validée':'à valider'}</summary><button class="g" data-a="delSe" data-i="${x.id}" aria-label="Supprimer la séance" title="Supprimer la séance">${armed==='delSe'+x.id?'Confirmer la suppression ?':'<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>'}</button>`+(x.ok?`<p><b>Présents :</b> ${who('Présent')}<br><b>Absents :</b> ${who('Absent')}<br><b>Retards :</b> ${who('Retard')}<br><b>Justifiés :</b> ${who('Justifié')}</p><button class="g" data-a="unlock" data-i="${x.id}">Modifier</button>${pdfTools(x)}`:l.map(s=>`<div class="row card"><b>${esc(s.nom)}</b><span class="row">${['Présent','Absent','Retard','Justifié'].map(k=>`<button class="${x.p[s.id]===k?'on':'g'}" data-a="mark" data-i="${x.id}" data-f="${s.id}|${k}">${k}</button>`).join('')}</span></div>`).join('')+`<button class="o" data-a="valid" data-i="${x.id}">Valider la présence</button>`)+'</details>'}).join('')||none('Aucune séance.'));
 const se=i=>S.seances.find(x=>x.id===i);
-ACT.addSe=()=>{if(!v('titre')||!v('dat')){say('Écrivez le titre et la date.');return false}opened=uid();S.seances.unshift({id:opened,titre:v('titre'),date:v('dat'),mode:v('grp'),p:{},ok:false})};
+ACT.addSe=()=>{if(!v('titre')||!v('dat')){say('Écrivez le titre et la date.');return false}opened=crypto.randomUUID();S.seances.unshift({id:opened,titre:v('titre'),date:v('dat'),mode:v('grp'),p:{},ok:false})};
 ACT.mark=(i,f)=>{const[s,k]=f.split('|');se(i).p[s]=k;opened=i};
 ACT.valid=i=>{const x=se(i);opened=i;if(S.students.some(s=>mode(s)===x.mode&&!x.p[s.id])){say('Marquez tous les élèves avant de valider.');return false}x.ok=true;return 'Présence validée.'};
 ACT.unlock=i=>{se(i).ok=false;opened=i};
@@ -234,7 +362,7 @@ let detail='',fresh='',shown=false;
 const hide=t=>t.split('\n').map(l=>l.split(' | ').map((x,j)=>j>1?'••••••••':x).join(' | ')).join('\n');
 const AL='abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789',gen=()=>[...crypto.getRandomValues(new Uint32Array(10))].map(x=>AL[x%AL.length]).join('');
 ACT.addS=()=>{const names=v('nom').split('\n').map(x=>x.trim()).filter(Boolean);if(!names.length){say('Écrivez au moins un nom.');return false}
-const out=names.map(n=>{const s={id:uid(),nom:n,fil:v('fil'),mode:v('mode'),tel:names.length===1?v('tel'):'',tel2:names.length===1?v('tel2'):''};const b=lg(s);let k=b,c=2;while(S.students.some(x=>idf(x).toLowerCase()===k))k=b+(c++);Object.assign(s,{login:k,pw:gen(),ppw:gen()});S.students.push(s);return s});
+const out=names.map(n=>{const s={id:crypto.randomUUID(),nom:n,fil:v('fil'),mode:v('mode'),tel:names.length===1?v('tel'):'',tel2:names.length===1?v('tel2'):''};const b=lg(s);let k=b,c=2;while(S.students.some(x=>idf(x).toLowerCase()===k))k=b+(c++);Object.assign(s,{login:k,pw:gen(),ppw:gen()});S.students.push(s);return s});
 shown=false;fresh=out.map(s=>`${s.nom} | ${s.login} | ${s.pw} | ${s.ppw}`).join('\n');return out.length+' compte(s) créé(s).'};
 /* aucun mot de passe par défaut : un mot de passe aléatoire pour chaque compte qui n’en a pas */
 const r6=render;
