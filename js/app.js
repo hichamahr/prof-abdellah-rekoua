@@ -1,4 +1,3 @@
-
 const $=id=>document.getElementById(id),v=id=>$(id).value.trim();
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -94,7 +93,7 @@ P['Présence']=()=>{const d=S.abs[today]||{};return `<h2>Présence du<b>${today}
 P.Cours=()=>`<h2>Ajouter un<b>cours</b></h2><div class="card row">${chSel}<label>Titre du cours<input id="titre"></label><label>Filière<select id="fil">${filOpt(1)}</select></label><input type="file" id="f" accept="application/pdf" aria-label="PDF du cours"><button class="o" data-a="addC">Publier</button></div>`+S.cours.map(c=>`<div class="card row"><span><b>${esc(c.titre)}</b> ${c.chap}</span><span class="row">${see('cours',c.id,'file','Voir')}${del('delC',c.id)}</span></div>`).join('');
 P.Tests=()=>`<h2>Créer un<b>test</b></h2><div class="card">${chSel}<label>Titre<input id="titre"></label><label>Une question par ligne : question | bonne réponse | fausse | fausse<textarea id="qs" rows="4"></textarea></label><button class="o" data-a="addT">Publier le test</button></div>`+S.tests.map(t=>`<div class="card"><b>${esc(t.titre)}</b> ${t.chap}, ${t.q.length} question(s), ${S.res.filter(r=>r.t===t.id).length} passage(s)</div>`).join('');
 P.Notes=()=>`<h2>Notes des<b>examens</b></h2>`+S.students.map(s=>`<div class="card"><b>${esc(s.nom)}</b><div class="row">${EX.map((k,j)=>`<label>${k}<input type="number" min="0" max="20" step="0.25" id="x${j}_${s.id}" value="${s.n?.[k]??''}" style="width:110px"></label>`).join('')}<button data-a="notes" data-i="${s.id}">Enregistrer</button></div></div>`).join('');
-P.Comptes=()=>`<h2>Comptes élèves<b>et parents</b></h2>`+S.students.map(s=>`<div class="card"><b>${esc(s.nom)}</b><div class="row">${[['l','Identifiant',idf(s)],['e','Mot de passe élève',s.pw||'presentiel2027'],['r','Mot de passe parent',s.ppw||'parent2027'],['u','Téléphone élève',s.tel2||''],['t','Téléphone parent',s.tel]].map(([k,t,val])=>`<label>${t}<input id="${k}_${s.id}" type="${k==='e'||k==='r'?'password':'text'}" value="${esc(val)}"></label>`).join('')}<button data-a="acc" data-i="${s.id}">Enregistrer</button><button class="g" data-a="regen" data-i="${s.id}">Nouveaux mots de passe</button>${s.tel?`<a class="bt" target="_blank" rel="noopener" href="${wa(s.tel,`Bonjour, accès à la plateforme du Prof Abdellah Rekoua pour ${s.nom}. Identifiant de l’enfant : ${idf(s)}. Mot de passe parent : ${s.ppw||'parent2027'}`)}">Envoyer l’accès au parent</a>`:''}</div></div>`).join('');
+P.Comptes=()=>`<h2>Comptes élèves<b>et parents</b></h2>`+S.students.map(s=>`<div class="card"><b>${esc(s.nom)}</b><div class="row">${[['l','Identifiant',idf(s)],['e','Mot de passe élève',s.pw],['r','Mot de passe parent',s.ppw],['u','Téléphone élève',s.tel2||''],['t','Téléphone parent',s.tel]].map(([k,t,val])=>`<label>${t}<input id="${k}_${s.id}" type="${k==='e'||k==='r'?'password':'text'}" value="${esc(val)}"></label>`).join('')}<button data-a="acc" data-i="${s.id}">Enregistrer</button><button class="g" data-a="regen" data-i="${s.id}">Nouveaux mots de passe</button>${s.tel?`<a class="bt" target="_blank" rel="noopener" href="${wa(s.tel,`Bonjour, accès à la plateforme du Prof Abdellah Rekoua pour ${s.nom}. Identifiant de l’enfant : ${idf(s)}. Mot de passe parent : ${s.ppw}`)}">Envoyer l’accès au parent</a>`:''}</div></div>`).join('');
 P.Rapports=()=>`<h2>Rapports du<b>mois</b></h2><button class="o" data-a="allR">Créer et envoyer tous les rapports</button>`+S.students.map(s=>{const r=S.rep.find(r=>r.el===s.id&&r.mois===today.slice(0,7));let t=(s.tel||'').replace(/\D/g,'');if(t[0]==='0')t='212'+t.slice(1);
 return `<div class="card row"><b>${esc(s.nom)}</b><span class="row"><button data-a="rep" data-i="${s.id}">${r?'Actualiser':'Envoyer au parent'}</button>${r?see('rep',r.id,'file','Voir le PDF')+(t?`<a href="https://wa.me/${t}?text=${encodeURIComponent(r.txt)}" target="_blank" rel="noopener">Envoyer par WhatsApp</a>`:'<span class="muted">Ajoutez son téléphone dans Comptes</span>'):''}</span></div>`}).join('');
 P.Messages=()=>`<h2>Messages aux<b>parents</b></h2>`+S.students.map(s=>`<details class="card" ${opened===s.id?'open':''}><summary>Parent de ${esc(s.nom)}</summary>${thread(s.id,'prof')}</details>`).join('');
@@ -129,7 +128,7 @@ if(profileError){const {error:signOutError}=await supabaseClient.auth.signOut();
 if(profile?.role!=='prof'){const {error:signOutError}=await supabaseClient.auth.signOut();say('Accès refusé : ce compte n’est pas autorisé dans l’espace professeur.'+(signOutError?' Déconnexion impossible : '+signOutError.message:''));return false}
 role='p';page='Accueil';
 }catch(e){say('Connexion impossible : '+(e instanceof Error?e.message:'erreur réseau.'));return false}
-}else{const u=S.students.find(s=>idf(s).toLowerCase()===n&&(i==='M'?p===(s.ppw||'parent2027'):p===(s.pw||'presentiel2027')));
+}else{const u=S.students.find(s=>idf(s).toLowerCase()===n&&(i==='M'?p===s.ppw:p===s.pw));
 if(!u){say('Identifiant ou mot de passe incorrect.');return false}
 role=i==='M'?'m':'e';me=u.id}
 vue='app';tab=''};
@@ -231,18 +230,22 @@ render=()=>{S.students.forEach(s=>{if(!/^Groupe/.test(s.mode||''))s.mode='Groupe
 r5();const on=vue==='app'&&role!=='m';$('bell').hidden=!on;if(!on)return;const n=nts();$('bn').textContent=n.reduce((a,x)=>a+x[0],0)||'';
 if(notif)$('app').insertAdjacentHTML('afterbegin',`<div id="np"><b>Notifications</b>${n.map(x=>`<p><button class="g" data-a="${role==='p'?'go':'tab'}" data-i="${x[2]}">${x[0]} ${x[1]}</button></p>`).join('')||'<p class="muted">Rien de nouveau.</p>'}</div>`)};
 /* comptes automatiques, bilan élève */
-let detail='',fresh='';
+let detail='',fresh='',shown=false;
+const hide=t=>t.split('\n').map(l=>l.split(' | ').map((x,j)=>j>1?'••••••••':x).join(' | ')).join('\n');
 const AL='abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789',gen=()=>[...crypto.getRandomValues(new Uint32Array(10))].map(x=>AL[x%AL.length]).join('');
 ACT.addS=()=>{const names=v('nom').split('\n').map(x=>x.trim()).filter(Boolean);if(!names.length){say('Écrivez au moins un nom.');return false}
 const out=names.map(n=>{const s={id:uid(),nom:n,fil:v('fil'),mode:v('mode'),tel:names.length===1?v('tel'):'',tel2:names.length===1?v('tel2'):''};const b=lg(s);let k=b,c=2;while(S.students.some(x=>idf(x).toLowerCase()===k))k=b+(c++);Object.assign(s,{login:k,pw:gen(),ppw:gen()});S.students.push(s);return s});
-fresh=out.map(s=>`${s.nom} | ${s.login} | ${s.pw} | ${s.ppw}`).join('\n');return out.length+' compte(s) créé(s).'};
+shown=false;fresh=out.map(s=>`${s.nom} | ${s.login} | ${s.pw} | ${s.ppw}`).join('\n');return out.length+' compte(s) créé(s).'};
+/* aucun mot de passe par défaut : un mot de passe aléatoire pour chaque compte qui n’en a pas */
+const r6=render;
+render=()=>{let n=0;S.students.forEach(s=>{for(const k of ['pw','ppw'])if(!s[k]){s[k]=gen();n++}});if(n)save();r6()};
 ACT.regen=i=>{const s=st(i);s.pw=gen();s.ppw=gen();return 'Nouveaux mots de passe créés.'};
-ACT.clr=()=>{fresh=''};ACT.bilan=i=>{detail=i;scrollTo(0,0)};ACT.unbilan=()=>{detail=''};
+ACT.clr=()=>{fresh='';shown=false};ACT.voir=()=>{shown=!shown};ACT.bilan=i=>{detail=i;scrollTo(0,0)};ACT.unbilan=()=>{detail=''};
 const tile=(n,t)=>`<div class="card"><b style="font-size:24px;color:var(--b)">${n}</b><br><span class="muted">${t}</span></div>`;
 const bilan=()=>{const s=st(detail),ss=S.seances.filter(x=>x.ok&&x.mode===mode(s)&&x.p[s.id]),pr=k=>ss.filter(x=>x.p[s.id]===k).length,exs=mine(S.ex,s),cp=S.copies.filter(c=>c.el===s.id),tr=S.res.filter(r=>r.el===s.id),all=scores(s.id);
 return `<button class="g" data-a="unbilan">← Liste des élèves</button><h2>Bilan de<b>${esc(s.nom)}</b></h2><p class="muted">${s.fil}, ${mode(s)}, identifiant ${esc(idf(s))}</p><div class="cols">${tile(pr('Présent')+pr('Retard')+'/'+ss.length,'séances suivies')}${tile(pr('Absent'),'absences')}${tile(pr('Retard'),'retards')}${tile(cp.length+'/'+exs.length,'exercices rendus')}${tile(cp.filter(c=>c.note!==''||c.rem).length,'exercices corrigés')}${tile(tr.length+'/'+S.tests.filter(t=>t.q.length).length,'tests passés')}${tile(moy(all)?moy(all)+'/20':'-','moyenne générale')}</div>
 <h2>Présence<b>par séance</b></h2>${ss.map(x=>`<div class="card">${x.date}, ${esc(x.titre)} : ${x.p[s.id]}</div>`).join('')||none('Aucune séance validée.')}
 <h2>Exercices et<b>tests</b></h2>${cp.map(c=>`<div class="card">${esc((S.ex.find(e=>e.id===c.ex)||{}).titre)}, rendu le ${c.date} : ${c.note!==''?c.note+'/20':'à corriger'}</div>`).join('')}${tr.map(r=>`<div class="card">Test ${esc(r.titre)} : ${r.note}/20</div>`).join('')}${cp.length||tr.length?'':none('Aucun travail rendu.')}<h2>Examens</h2>${exams(s)}`};
-const pe=P['Élèves'];P['Élèves']=()=>detail?bilan():(fresh?`<div class="card"><b>Accès créés</b><p class="muted">Nom | identifiant | mot de passe élève | mot de passe parent</p><textarea rows="${fresh.split('\n').length+1}" readonly>${esc(fresh)}</textarea><button class="g" data-a="clr">Fermer</button></div>`:'')+pe();
+const pe=P['Élèves'];P['Élèves']=()=>detail?bilan():(fresh?`<div class="card"><b>Accès créés</b><p class="muted">Nom | identifiant | mot de passe élève | mot de passe parent</p><textarea rows="${fresh.split('\n').length+1}" readonly>${esc(shown?fresh:hide(fresh))}</textarea><button class="g" data-a="voir">${shown?'Masquer':'Afficher'} les mots de passe</button><button class="g" data-a="clr">Fermer</button></div>`:'')+pe();
 ACT.delSe=i=>{if(armed!=='delSe'+i){armed='delSe'+i;opened=i;return}S.seances=S.seances.filter(x=>x.id!==i);armed='';opened='';return 'Séance supprimée.'};
 load();
