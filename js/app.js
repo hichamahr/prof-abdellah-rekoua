@@ -102,7 +102,7 @@ const rowSort=(a,b)=>String(a.id||a.seance_id).localeCompare(String(b.id||b.sean
 function localSyncSnapshot(){
  const students=(S.students||[]).filter(s=>!isExample(s)).map(s=>({id:s.id,nom:s.nom,fil:s.fil||'',groupe:s.groupe||mode(s),tel:s.tel||'',tel2:s.tel2||'',login:idf(s)})).sort(rowSort);
  const studentIds=new Set(students.map(s=>s.id));
- const seances=(S.seances||[]).map(s=>({id:s.id,titre:s.titre,date:s.date,groupe:s.groupe||s.mode||'Groupe 1',validated:!!(s.validated??s.ok)})).sort(rowSort);
+ const seances=(S.seances||[]).map(s=>({id:s.id,titre:s.titre,date:s.date,groupe:s.groupe||s.mode||'Groupe 1',validated:!!s.ok})).sort(rowSort);
  const seanceIds=new Set(seances.map(s=>s.id));
  const attendance=[];
  (S.seances||[]).forEach(s=>Object.entries(s.p||{}).forEach(([student_id,status])=>{
@@ -168,10 +168,10 @@ async function syncProfessor(){
  (attendanceResult.data||[]).forEach(a=>{(remoteP[a.seance_id]??={})[a.student_id]=a.status});
  for(const row of seancesResult.data||[]){
   const old=seanceById.get(row.id)||{};
-  Object.assign(old,{id:row.id,titre:row.titre,date:row.date,groupe:row.groupe,mode:row.groupe,validated:row.validated,ok:row.validated,p:{...(old.p||{}),...(remoteP[row.id]||{})}});
+  Object.assign(old,{id:row.id,titre:row.titre,date:row.date,groupe:row.groupe,mode:row.groupe,validated:row.validated,ok:row.validated,p:remoteP[row.id]||{}});
   seanceById.set(row.id,old);
  }
- S.students=[...studentById.values()];S.seances=[...seanceById.values()];
+ S.students=(studentsResult.data||[]).map(r=>studentById.get(r.id));S.seances=(seancesResult.data||[]).map(r=>seanceById.get(r.id)).sort((a,b)=>b.date.localeCompare(a.date));
  S.sync={
   students:(studentsResult.data||[]).map(s=>({id:s.id,nom:s.nom,fil:s.fil||'',groupe:s.groupe||'',tel:s.tel||'',tel2:s.tel2||'',login:s.login||''})).sort(rowSort),
   seances:(seancesResult.data||[]).map(s=>({id:s.id,titre:s.titre,date:s.date,groupe:s.groupe||'',validated:!!s.validated})).sort(rowSort),
